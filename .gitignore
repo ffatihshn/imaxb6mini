@@ -2,3 +2,4 @@ target/
 /skyrc_v120/
 *.csv
 /*.jpg
+rest_seconds.txt

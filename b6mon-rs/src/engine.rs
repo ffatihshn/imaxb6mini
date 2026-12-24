@@ -3,7 +3,8 @@
 
 use crate::proto::start_packet;
 
-pub const REST_SECS: f64 = 300.0;
+/// Default pause between charge and discharge in a cycle.
+pub const REST_SECS: u16 = 10;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Chem {
@@ -204,6 +205,7 @@ pub struct Engine {
     since: f64,
     idle_ticks: u8,
     pub report: Report,
+    pub rest_secs: u16,
     pub finished: bool,
     pub message: String,
 }
@@ -222,6 +224,7 @@ impl Engine {
             since: now,
             idle_ticks: 0,
             report: Report::default(),
+            rest_secs: REST_SECS,
             finished: false,
             message: "Preparing".into(),
         };
@@ -287,8 +290,9 @@ impl Engine {
                 None
             }
             Step::Rest => {
-                if waited < REST_SECS {
-                    self.message = format!("Resting, {:.0} s left", REST_SECS - waited);
+                let rest = self.rest_secs as f64;
+                if waited < rest {
+                    self.message = format!("Resting, {:.0} s left", rest - waited);
                     return None;
                 }
                 self.go(Step::Clear(Phase::Discharge), now, "Preparing to discharge");
@@ -377,8 +381,8 @@ mod tests {
         assert_eq!(e.tick(3.0, read(3700, Status::Idle, 0, 0)), Some(Action::Start(p.packet(false))));
         e.tick(5.0, read(3800, Status::Running, 500, 0));
         assert_eq!(e.tick(9000.0, read(4100, Status::Done, 0, 1800)), Some(Action::Stop));
-        assert_eq!(e.tick(9100.0, read(4080, Status::Idle, 0, 0)), None);
-        assert_eq!(e.tick(9301.0, read(4080, Status::Idle, 0, 0)), Some(Action::Stop));
+        assert_eq!(e.tick(9005.0, read(4080, Status::Idle, 0, 0)), None);
+        assert_eq!(e.tick(9011.0, read(4080, Status::Idle, 0, 0)), Some(Action::Stop));
         assert_eq!(e.tick(9304.0, read(4080, Status::Idle, 0, 0)), Some(Action::Start(p.packet(true))));
         e.tick(9306.0, read(4000, Status::Running, 500, 0));
         assert_eq!(e.tick(9320.0, read(3980, Status::Running, 500, 2)), Some(Action::Stop));

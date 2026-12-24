@@ -12,7 +12,7 @@ A small Windows app that monitors and controls the SkyRC B6 mini charger over US
 - One-click charge, discharge and stop; saved profiles
 - Chemistries: LiPo, Li-ion, LiHV, LiFe, NiMH, NiCd and lead acid (only Li-ion has been tried on hardware)
 - One-click battery internal resistance measurement (holder and wiring resistance can be subtracted)
-- **Cycle + score:** charge, 5 min rest, discharge; measured capacity and a 1-100 health score
+- **Cycle + score:** charge, a short rest (10 s, adjustable under Advanced options), discharge; measured capacity and a 1-100 health score
 - Refuses to start when the pack voltage does not fit the selected cell count
 - CSV logging
 - Per-cell voltages for up to 6 cells when a balance lead is connected

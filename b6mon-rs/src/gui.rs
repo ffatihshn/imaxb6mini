@@ -8,10 +8,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eframe::egui::{self, Button, Color32, RichText, Stroke};
 use egui_plot::{Line, Plot, PlotPoints};
 
-use crate::engine::{Action, Chem, Engine, Job, Profile, Reading, Report, Status};
+use crate::engine::{Action, Chem, Engine, Job, Profile, Reading, Report, Status, REST_SECS};
 use crate::proto::{device_label, ChargeInfo, Charger, Query, SystemInfo};
 
 const PROFILE_FILE: &str = "profiles.csv";
+/// Holds the rest time in seconds.
+const REST_FILE: &str = "rest_seconds.txt";
+const REST_LIMIT: u16 = 600;
 
 const HISTORY: usize = 6 * 60 * 60; // 1 sample/s, 6 hours
 
@@ -45,7 +48,8 @@ struct Sample {
 }
 
 enum Command {
-    Run(Job, Profile),
+    /// The number is the rest time of a cycle in seconds.
+    Run(Job, Profile, u16),
     Stop,
 }
 
@@ -129,8 +133,9 @@ fn worker(ctx: egui::Context) -> (Sender<Command>, Receiver<Event>) {
             let mut failed = None;
             if let (Some(command), Some(d)) = (command, &dev) {
                 let (next, action, message) = match command {
-                    Command::Run(job, profile) => {
-                        let (e, action) = Engine::new(job, profile, now);
+                    Command::Run(job, profile, rest_secs) => {
+                        let (mut e, action) = Engine::new(job, profile, now);
+                        e.rest_secs = rest_secs;
                         (Some(e), action, None)
                     }
                     Command::Stop => (None, Action::Stop, Some("Stopped")),
@@ -203,8 +208,22 @@ struct App {
     job_message: String,
     report: Report,
     busy: bool,
+    rest_secs: u16,
+    advanced: bool,
     /// Content height the window was last sized to.
     height: f32,
+}
+
+/// A painted gear: the default fonts have no glyph for it.
+fn gear(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+    let (center, painter) = (rect.center(), ui.painter());
+    for tooth in 0..8 {
+        let dir = egui::Vec2::angled(tooth as f32 * std::f32::consts::TAU / 8.0);
+        painter.line_segment([center + dir * 5.0, center + dir * 8.0], Stroke::new(3.0, ORANGE));
+    }
+    painter.circle_stroke(center, 4.5, Stroke::new(3.0, ORANGE));
+    response
 }
 
 impl App {
@@ -277,7 +296,7 @@ impl App {
         self.report = Report::default();
         self.busy = true;
         self.job_message = "Sending command".into();
-        let _ = self.tx.send(Command::Run(job, profile));
+        let _ = self.tx.send(Command::Run(job, profile, self.rest_secs));
     }
 
     fn stop(&mut self) {
@@ -290,7 +309,7 @@ impl App {
         self.samples.last().filter(|_| self.connected)
     }
 
-    fn header(&self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui) {
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("SkyRC iMax B6 mini").size(20.0).strong().color(Color32::WHITE));
@@ -301,8 +320,26 @@ impl App {
                     let device = if self.connected { self.device.as_str() } else { "---" };
                     ui.label(RichText::new(device).color(BLUE))
                         .on_hover_text("The version reported over USB can differ from the one on the charger screen.");
+                    let label = ui.selectable_label(self.advanced, "Advanced options").clicked();
+                    // Right-to-left layout: added after the label, so it sits on its left.
+                    if gear(ui).clicked() || label {
+                        self.advanced = !self.advanced;
+                    }
                 });
             });
+            if self.advanced {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Rest between charge and discharge (cycle)");
+                    let rest = ui.add(egui::DragValue::new(&mut self.rest_secs).range(0..=REST_LIMIT).suffix(" s"));
+                    if rest.changed() {
+                        if let Err(e) = std::fs::write(REST_FILE, self.rest_secs.to_string()) {
+                            self.error = Some(format!("Could not save the rest time: {e}"));
+                        }
+                    }
+                    ui.label(RichText::new("saved automatically, applies to the next job").weak());
+                });
+            }
         });
     }
 
@@ -691,6 +728,8 @@ pub fn run() -> Result<(), String> {
                 job_message: String::new(),
                 report: Report::default(),
                 busy: false,
+                rest_secs: std::fs::read_to_string(REST_FILE).ok().and_then(|s| s.trim().parse().ok()).map_or(REST_SECS, |v: u16| v.min(REST_LIMIT)),
+                advanced: false,
                 height: 0.0,
             }))
         }),
