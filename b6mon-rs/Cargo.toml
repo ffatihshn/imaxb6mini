@@ -1,0 +1,19 @@
+[package]
+name = "b6mon-rs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts"] }
+egui_plot = "0.39.0"
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+
+# target klasoru kucuk kalsin
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+
