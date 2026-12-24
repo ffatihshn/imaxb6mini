@@ -9,26 +9,48 @@ pub const REST_SECS: f64 = 300.0;
 pub enum Chem {
     LiIon,
     LiPo,
+    LiHv,
+    LiFe,
+    NiMh,
+    NiCd,
+    Pb,
+}
+
+/// What differs between chemistries. Voltages are per cell, in mV.
+pub struct Limits {
+    pub label: &'static str,
+    key: &'static str,
+    code: u8,
+    discharge_mode: u8,
+    /// Full-charge voltage; delta peak for NiMH/NiCd.
+    end_mv: u16,
+    pub max_cells: u8,
+    pub cut_min: u16,
+    pub cut_default: u16,
+    pub cut_max: u16,
+    /// Resting voltage a connected cell may have before a job starts.
+    rest: (u16, u16),
 }
 
 impl Chem {
+    pub const ALL: [Chem; 7] = [Chem::LiIon, Chem::LiPo, Chem::LiHv, Chem::LiFe, Chem::NiMh, Chem::NiCd, Chem::Pb];
+
+    pub fn limits(self) -> Limits {
+        let (label, key, code, discharge_mode, end_mv, max_cells, cut, rest) = match self {
+            Chem::LiIon => ("Li-ion 4.1 V", "liion", 1, 1, 4100, 6, (3000, 3000, 3300), (2500, 4250)),
+            Chem::LiPo => ("LiPo / Li-ion 4.2 V", "lipo", 0, 1, 4200, 6, (3000, 3000, 3300), (2500, 4250)),
+            Chem::LiHv => ("LiHV 4.35 V", "lihv", 3, 1, 4350, 6, (3000, 3100, 3300), (2500, 4400)),
+            Chem::LiFe => ("LiFe 3.6 V", "life", 2, 1, 3600, 6, (2500, 2800, 2900), (2000, 3700)),
+            Chem::NiMh => ("NiMH 1.2 V", "nimh", 4, 2, 4, 15, (900, 1000, 1100), (500, 1550)),
+            Chem::NiCd => ("NiCd 1.2 V", "nicd", 5, 2, 4, 15, (900, 1000, 1100), (500, 1550)),
+            Chem::Pb => ("Lead acid (Pb) 2 V", "pb", 6, 1, 2400, 10, (1750, 1800, 1900), (1500, 2500)),
+        };
+        let (cut_min, cut_default, cut_max) = cut;
+        Limits { label, key, code, discharge_mode, end_mv, max_cells, cut_min, cut_default, cut_max, rest }
+    }
+
     pub fn label(self) -> &'static str {
-        match self {
-            Chem::LiIon => "Li-ion 4.1 V",
-            Chem::LiPo => "LiPo / Li-ion 4.2 V",
-        }
-    }
-    fn code(self) -> u8 {
-        match self {
-            Chem::LiPo => 0,
-            Chem::LiIon => 1,
-        }
-    }
-    fn end_mv(self) -> u16 {
-        match self {
-            Chem::LiIon => 4100,
-            Chem::LiPo => 4200,
-        }
+        self.limits().label
     }
 }
 
@@ -58,10 +80,11 @@ impl Profile {
     }
 
     pub fn valid(&self) -> bool {
-        (1..=6).contains(&self.cells)
+        let l = self.chem.limits();
+        (1..=l.max_cells).contains(&self.cells)
             && (100..=6000).contains(&self.charge_ma)
             && (100..=2000).contains(&self.discharge_ma)
-            && (3000..=3300).contains(&self.cut_mv)
+            && (l.cut_min..=l.cut_max).contains(&self.cut_mv)
             && (self.rated_mah == 0 || self.rated_mah >= 100)
             && self.wire_mohm <= 2000
             && !self.name.trim().is_empty()
@@ -69,7 +92,7 @@ impl Profile {
     }
 
     pub fn to_line(&self) -> String {
-        let chem = if self.chem == Chem::LiIon { "liion" } else { "lipo" };
+        let chem = self.chem.limits().key;
         format!("{};{chem};{};{};{};{};{};{}", self.name, self.cells, self.charge_ma, self.discharge_ma, self.cut_mv, self.rated_mah, self.wire_mohm)
     }
 
@@ -80,11 +103,7 @@ impl Profile {
         }
         let p = Self {
             name: f[0].into(),
-            chem: match f[1] {
-                "liion" => Chem::LiIon,
-                "lipo" => Chem::LiPo,
-                _ => return None,
-            },
+            chem: Chem::ALL.into_iter().find(|c| c.limits().key == f[1])?,
             cells: f[2].parse().ok()?,
             charge_ma: f[3].parse().ok()?,
             discharge_ma: f[4].parse().ok()?,
@@ -96,13 +115,16 @@ impl Profile {
     }
 
     pub fn packet(&self, discharge: bool) -> [u8; 26] {
-        start_packet(self.chem.code(), self.cells, discharge, self.charge_ma, self.discharge_ma, self.cut_mv, self.chem.end_mv())
+        let l = self.chem.limits();
+        let mode = if discharge { l.discharge_mode } else { 0 };
+        start_packet(l.code, self.cells, mode, self.charge_ma, self.discharge_ma, self.cut_mv, l.end_mv)
     }
 
     /// Refuse to start if the pack voltage does not fit the cell count.
     pub fn check_voltage(&self, pack_mv: u16) -> Result<(), String> {
         let per_cell = pack_mv / self.cells.max(1) as u16;
-        if (2500..=4250).contains(&per_cell) {
+        let (low, high) = self.chem.limits().rest;
+        if (low..=high).contains(&per_cell) {
             return Ok(());
         }
         Err(format!(
@@ -377,6 +399,20 @@ mod tests {
         assert_eq!(e.tick(13.0, read(3810, Status::Running, 490, 1)), Some(Action::Stop));
         assert_eq!(e.tick(15.0, read(4000, Status::Idle, 0, 0)), Some(Action::Stop));
         assert_eq!(e.report.resistance_mohm, Some(387)); // 190 mV jump / 0.49 A
+    }
+
+    #[test]
+    fn chemistries_have_their_own_codes_and_limits() {
+        for chem in Chem::ALL {
+            let l = chem.limits();
+            let p = Profile { chem, cut_mv: l.cut_default, cells: l.max_cells, ..cell() };
+            assert_eq!(Profile::from_line(&p.to_line()), Some(p));
+        }
+        let ni = Profile { chem: Chem::NiMh, cut_mv: 1000, cells: 2, ..cell() };
+        assert_eq!(ni.packet(true)[4..7], [4, 2, 2]); // NiMH discharge is mode 2
+        assert!(ni.check_voltage(2600).is_ok());
+        assert!(ni.check_voltage(3260).is_err()); // a Li cell set up as 2S NiMH
+        assert_eq!(Profile { chem: Chem::LiFe, ..cell() }.packet(false)[4..7], [2, 1, 0]);
     }
 
     #[test]

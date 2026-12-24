@@ -19,10 +19,12 @@ fn request(q: Query) -> [u8; 7] {
     [0x0F, 0x03, c, 0x00, c, 0xFF, 0xFF]
 }
 
-/// Start packet for Li cells. kind: LiPo=0, LiIo=1. The mode that needs no balance lead.
-pub fn start_packet(kind: u8, cells: u8, discharge: bool, charge_ma: u16, discharge_ma: u16, cut_mv: u16, end_mv: u16) -> [u8; 26] {
+/// Start packet. kind: LiPo, Li-ion, LiFe, LiHV, NiMH, NiCd, Pb = 0..6.
+/// mode: the chemistry's plain charge or discharge code (none needs a balance lead).
+/// end_mv is the full-charge voltage per cell, or the delta peak for NiMH/NiCd.
+pub fn start_packet(kind: u8, cells: u8, mode: u8, charge_ma: u16, discharge_ma: u16, cut_mv: u16, end_mv: u16) -> [u8; 26] {
     let mut p = [0u8; 26];
-    p[..7].copy_from_slice(&[0x0F, 0x16, 0x05, 0x00, kind, cells, discharge as u8]);
+    p[..7].copy_from_slice(&[0x0F, 0x16, 0x05, 0x00, kind, cells, mode]);
     for (at, v) in [(7, charge_ma), (9, discharge_ma), (11, cut_mv), (13, end_mv)] {
         p[at..at + 2].copy_from_slice(&v.to_be_bytes());
     }
@@ -106,9 +108,10 @@ pub fn be16(b: &[u8], at: usize) -> u16 {
     u16::from_be_bytes([b[at], b[at + 1]])
 }
 
-/// Model code, firmware and hardware version.
+/// Model code, version reported over USB and hardware version. The USB number is not
+/// the one on the charger screen: a unit showing FW 1.20 reports 1.18 here.
 pub fn device_label(b: &[u8; 64]) -> String {
-    format!("Model {} | FW {}.{:02} | HW {}", String::from_utf8_lossy(&b[5..11]), b[16], b[17], b[18])
+    format!("Model {} | USB version {}.{:02} | HW {}.0", String::from_utf8_lossy(&b[5..11]), b[16], b[17], b[18])
 }
 
 pub struct SystemInfo {
@@ -191,7 +194,7 @@ mod tests {
             0x0F, 0x16, 0x05, 0x00, 0x00, 0x01, 0x00, 0x05, 0xDC, 0x03, 0xE8, 0x0C, 0x80, 0x10, 0x68,
             0, 0, 0, 0, 0, 0, 0, 0, 0xD6, 0xFF, 0xFF,
         ];
-        assert_eq!(start_packet(0, 1, false, 1500, 1000, 3200, 4200), expected);
+        assert_eq!(start_packet(0, 1, 0, 1500, 1000, 3200, 4200), expected);
     }
 
     #[test]
@@ -206,7 +209,7 @@ mod tests {
         let mut b = [0u8; 64];
         b[5..11].copy_from_slice(b"100084");
         b[16..19].copy_from_slice(&[1, 18, 1]);
-        assert_eq!(device_label(&b), "Model 100084 | FW 1.18 | HW 1");
+        assert_eq!(device_label(&b), "Model 100084 | USB version 1.18 | HW 1.0");
     }
 
     #[test]

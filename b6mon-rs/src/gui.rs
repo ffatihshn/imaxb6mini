@@ -299,7 +299,8 @@ impl App {
                 ui.label(RichText::new(text).strong().color(color).background_color(color.gamma_multiply(0.18)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let device = if self.connected { self.device.as_str() } else { "---" };
-                    ui.label(RichText::new(device).color(BLUE));
+                    ui.label(RichText::new(device).color(BLUE))
+                        .on_hover_text("The version reported over USB can differ from the one on the charger screen.");
                 });
             });
         });
@@ -499,11 +500,18 @@ impl App {
     fn settings(&mut self, ui: &mut egui::Ui) {
         let e = &mut self.edit;
         ui.label("Battery chemistry");
+        let before = e.chem;
         combo(ui, "chem", e.chem.label().into(), |ui| {
-            for chem in [Chem::LiIon, Chem::LiPo] {
+            for chem in Chem::ALL {
                 ui.selectable_value(&mut e.chem, chem, chem.label());
             }
         });
+        let limits = e.chem.limits();
+        if e.chem != before {
+            // Cutoff and cell count of the old chemistry would be unsafe or out of range.
+            e.cut_mv = limits.cut_default;
+            e.cells = e.cells.min(limits.max_cells);
+        }
         ui.label("Operating mode");
         let modes = [(Job::Charge, "Charge"), (Job::Discharge, "Discharge"), (Job::Cycle, "Cycle + score")];
         let current = modes.iter().find(|m| m.0 == self.mode).map_or("Charge", |m| m.1);
@@ -517,7 +525,7 @@ impl App {
             let ui = &mut columns[0];
             ui.label("Cell count");
             combo(ui, "cells", format!("{}S", e.cells), |ui| {
-                for n in 1..=6 {
+                for n in 1..=limits.max_cells {
                     ui.selectable_value(&mut e.cells, n, format!("{n}S"));
                 }
             });
@@ -541,7 +549,7 @@ impl App {
         ui.columns(3, |columns| {
             let ui = &mut columns[0];
             ui.label("Discharge cutoff");
-            ui.add(egui::DragValue::new(&mut self.edit.cut_mv).range(3000..=3300).speed(10).suffix(" mV"));
+            ui.add(egui::DragValue::new(&mut self.edit.cut_mv).range(limits.cut_min..=limits.cut_max).speed(10).suffix(" mV"));
             let ui = &mut columns[1];
             ui.label("Rated capacity");
             let rated = ui

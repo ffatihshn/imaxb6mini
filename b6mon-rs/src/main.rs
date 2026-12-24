@@ -32,7 +32,7 @@ fn run() -> Result<(), String> {
     }
 
     println!("Model      : {}", String::from_utf8_lossy(&info[5..11]));
-    println!("Firmware   : {}.{:02}", info[16], info[17]);
+    println!("USB version: {}.{:02} (the charger screen can differ)", info[16], info[17]);
 
     let s = SystemInfo::parse(&sys);
     let limit = |v: Option<u16>, unit| v.map_or("off".into(), |v| format!("{v} {unit}"));
