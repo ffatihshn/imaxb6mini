@@ -294,6 +294,7 @@ impl App {
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("SkyRC iMax B6 mini").size(20.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
                 let (text, color) = if self.connected { ("  Connected  ", GREEN) } else { ("  Disconnected  ", RED) };
                 ui.label(RichText::new(text).strong().color(color).background_color(color.gamma_multiply(0.18)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -459,7 +460,7 @@ impl App {
 
             let width = ui.available_width();
             let ready = !self.busy && self.connected && self.edit.valid();
-            let probe = Button::new(RichText::new("Measure battery resistance").strong().color(ORANGE));
+            let probe = Button::new(RichText::new("Ω  Measure battery resistance").strong().color(ORANGE));
             if ui.add_enabled_ui(ready, |ui| ui.add_sized([width, 30.0], probe)).inner.clicked() {
                 self.run_job(Job::Resistance, self.edit.clone());
             }

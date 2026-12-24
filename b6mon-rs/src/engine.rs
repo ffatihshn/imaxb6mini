@@ -150,6 +150,8 @@ enum Step {
     Clear(Phase),
     Starting(Phase),
     Running(Phase),
+    /// Load switched off to see how far the voltage jumps back.
+    Release { phase: Phase, loaded_mv: u16, ma: u16 },
     Rest,
 }
 
@@ -178,7 +180,6 @@ pub struct Engine {
     job: Job,
     step: Step,
     since: f64,
-    rest_mv: u16,
     idle_ticks: u8,
     pub report: Report,
     pub finished: bool,
@@ -197,7 +198,6 @@ impl Engine {
             job,
             step: Step::Clear(phase),
             since: now,
-            rest_mv: 0,
             idle_ticks: 0,
             report: Report::default(),
             finished: false,
@@ -233,7 +233,6 @@ impl Engine {
                 if let Err(e) = self.profile.check_voltage(r.pack_mv) {
                     return self.end(e);
                 }
-                self.rest_mv = r.pack_mv;
                 self.go(Step::Starting(phase), now, "Starting");
                 Some(Action::Start(self.profile.packet(phase != Phase::Charge)))
             }
@@ -252,6 +251,19 @@ impl Engine {
                 _ => None,
             },
             Step::Running(phase) => self.running(phase, now, waited, r),
+            Step::Release { phase, loaded_mv, ma } => {
+                if waited < 2.0 {
+                    return None;
+                }
+                let milliohm = r.pack_mv.saturating_sub(loaded_mv) as u32 * 1000 / ma as u32;
+                self.report.resistance_mohm = Some(milliohm);
+                if phase == Phase::Probe {
+                    return self.end(format!("Internal resistance: {milliohm} mΩ (incl. holder and wires)"));
+                }
+                // Measured; now run the real discharge.
+                self.go(Step::Clear(phase), now, "Preparing to discharge");
+                None
+            }
             Step::Rest => {
                 if waited < REST_SECS {
                     self.message = format!("Resting, {:.0} s left", REST_SECS - waited);
@@ -273,15 +285,13 @@ impl Engine {
             _ => self.idle_ticks = 0,
         }
 
-        // Internal resistance: (resting voltage - loaded voltage) / current.
-        let loaded = r.status == Status::Running && r.ma as u32 * 10 >= self.profile.discharge_ma as u32 * 8;
+        // Internal resistance: the voltage jump when the load is removed, divided by
+        // the current. Comparing with the voltage before the load reads much higher,
+        // because the cell also sags slowly while it discharges.
+        let loaded = r.status == Status::Running && r.ma > 0 && r.ma as u32 * 10 >= self.profile.discharge_ma as u32 * 8;
         if phase != Phase::Charge && self.report.resistance_mohm.is_none() && waited >= 8.0 && loaded {
-            let drop_mv = self.rest_mv.saturating_sub(r.pack_mv) as u32;
-            self.report.resistance_mohm = Some(drop_mv * 1000 / r.ma as u32);
-            if phase == Phase::Probe {
-                let milliohm = drop_mv * 1000 / r.ma as u32;
-                return self.end(format!("Internal resistance: {milliohm} mΩ (incl. holder and wires)"));
-            }
+            self.go(Step::Release { phase, loaded_mv: r.pack_mv, ma: r.ma }, now, "Measuring resistance");
+            return Some(Action::Stop);
         }
         if phase == Phase::Probe {
             return if waited > 30.0 || r.status == Status::Done {
@@ -349,7 +359,10 @@ mod tests {
         assert_eq!(e.tick(9301.0, read(4080, Status::Idle, 0, 0)), Some(Action::Stop));
         assert_eq!(e.tick(9304.0, read(4080, Status::Idle, 0, 0)), Some(Action::Start(p.packet(true))));
         e.tick(9306.0, read(4000, Status::Running, 500, 0));
-        e.tick(9320.0, read(3980, Status::Running, 500, 2)); // 100 mV / 0.5 A = 200 mΩ
+        assert_eq!(e.tick(9320.0, read(3980, Status::Running, 500, 2)), Some(Action::Stop));
+        e.tick(9323.0, read(4080, Status::Idle, 0, 0)); // 100 mV / 0.5 A = 200 mΩ
+        assert_eq!(e.tick(9326.0, read(4080, Status::Idle, 0, 0)), Some(Action::Start(p.packet(true))));
+        e.tick(9328.0, read(3980, Status::Running, 500, 0));
         assert_eq!(e.tick(20000.0, read(3000, Status::Done, 0, 2000)), Some(Action::Stop));
         assert_eq!(e.report.capacity_mah, Some(2000));
         assert_eq!(e.report.resistance_mohm, Some(200));
@@ -362,7 +375,8 @@ mod tests {
         e.tick(3.0, read(4100, Status::Idle, 0, 0));
         e.tick(4.0, read(4000, Status::Running, 200, 0));
         assert_eq!(e.tick(13.0, read(3810, Status::Running, 490, 1)), Some(Action::Stop));
-        assert_eq!(e.report.resistance_mohm, Some(591));
+        assert_eq!(e.tick(15.0, read(4000, Status::Idle, 0, 0)), Some(Action::Stop));
+        assert_eq!(e.report.resistance_mohm, Some(387)); // 190 mV jump / 0.49 A
     }
 
     #[test]
@@ -384,7 +398,10 @@ mod tests {
             e.job = Job::Cycle;
             e.tick(3.0, read(4000, Status::Idle, 0, 0));
             e.tick(4.0, read(3900, Status::Running, 500, 0));
-            e.tick(20.0, read(3800, Status::Running, 500, 3)); // total 400 mΩ
+            e.tick(20.0, read(3800, Status::Running, 500, 3));
+            e.tick(23.0, read(4000, Status::Idle, 0, 0)); // total 400 mΩ
+            e.tick(26.0, read(4000, Status::Idle, 0, 0));
+            e.tick(28.0, read(3900, Status::Running, 500, 0));
             e.tick(9000.0, read(3000, Status::Done, 0, 2000));
             assert_eq!(e.report.score, expected);
             assert_eq!(e.report.capacity_mah, Some(2000));
