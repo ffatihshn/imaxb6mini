@@ -1,8 +1,25 @@
+// Without this Windows opens an empty console window next to the app.
+#![windows_subsystem = "windows"]
+
 mod engine;
 mod gui;
 mod proto;
 
 use proto::{hex, ChargeInfo, Charger, Query, SystemInfo};
+
+/// Lets --cli and --raw print into the terminal they were started from.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    // SAFETY: plain Win32 call; failing (no parent console) is harmless.
+    unsafe { AttachConsole(u32::MAX) };
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
 
 fn main() {
     if let Err(e) = run() {
@@ -19,6 +36,7 @@ fn run() -> Result<(), String> {
         unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
         return gui::run();
     }
+    attach_console();
     let dev = Charger::open()?;
 
     let info = dev.query(Query::DeviceInfo)?;
