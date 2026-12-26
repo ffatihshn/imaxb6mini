@@ -38,8 +38,8 @@ impl Chem {
 
     pub fn limits(self) -> Limits {
         let (label, key, code, discharge_mode, end_mv, max_cells, cut, rest) = match self {
-            Chem::LiIon => ("Li-ion 4.1 V", "liion", 1, 1, 4100, 6, (3000, 3000, 3300), (2500, 4250)),
-            Chem::LiPo => ("LiPo / Li-ion 4.2 V", "lipo", 0, 1, 4200, 6, (3000, 3000, 3300), (2500, 4250)),
+            Chem::LiIon => ("Li-ion 4.2 V", "liion", 1, 1, 4200, 6, (3000, 3000, 3300), (2500, 4250)),
+            Chem::LiPo => ("LiPo 4.2 V", "lipo", 0, 1, 4200, 6, (3000, 3000, 3300), (2500, 4250)),
             Chem::LiHv => ("LiHV 4.35 V", "lihv", 3, 1, 4350, 6, (3000, 3100, 3300), (2500, 4400)),
             Chem::LiFe => ("LiFe 3.6 V", "life", 2, 1, 3600, 6, (2500, 2800, 2900), (2000, 3700)),
             Chem::NiMh => ("NiMH 1.2 V", "nimh", 4, 2, 4, 15, (900, 1000, 1100), (500, 1550)),
@@ -135,6 +135,30 @@ impl Profile {
             per_cell as f32 / 1000.0
         ))
     }
+}
+
+/// The charger's error codes in words (list from libb6).
+pub fn error_text(code: u16) -> String {
+    let what = match code {
+        0x000B | 0x0014..=0x0016 => "connection broken",
+        0x000C => "invalid cell voltage",
+        0x000D => "balance lead problem",
+        0x000E => "no battery detected",
+        0x000F => "wrong cell count",
+        0x0010 => "battery disconnected: check the holder contacts and leads",
+        0x0011 => "battery is already full",
+        0x0012 => "charging not needed",
+        0x0013 => "cell voltage too high",
+        0x0100 => "charger too hot",
+        0x0200 => "battery probe too hot",
+        0x0300 => "power supply voltage too low",
+        0x0400 => "power supply voltage too high",
+        0x0500 => "time limit reached",
+        0x0600 => "capacity limit reached",
+        0x0700 => "reverse polarity",
+        _ => "unknown error",
+    };
+    format!("Charger error: {what} (0x{code:04X})")
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -271,7 +295,7 @@ impl Engine {
                     self.go(Step::Running(phase), now, message);
                     None
                 }
-                Status::Error(code) if waited > 2.0 => self.end(format!("Charger error 0x{code:04X}")),
+                Status::Error(code) if waited > 2.0 => self.end(error_text(code)),
                 _ if waited > 10.0 => self.end("The charger did not start"),
                 _ => None,
             },
@@ -303,7 +327,7 @@ impl Engine {
 
     fn running(&mut self, phase: Phase, now: f64, waited: f64, r: Reading) -> Option<Action> {
         match r.status {
-            Status::Error(code) => return self.end(format!("Charger error 0x{code:04X}")),
+            Status::Error(code) => return self.end(error_text(code)),
             Status::Idle => {
                 self.idle_ticks += 1;
                 return if self.idle_ticks >= 3 { self.end("Stopped on the charger") } else { None };

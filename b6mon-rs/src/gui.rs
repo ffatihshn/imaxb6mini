@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use eframe::egui::{self, Button, Color32, RichText, Stroke};
 use egui_plot::{Line, Plot, PlotPoints};
 
-use crate::engine::{Action, Chem, Engine, Job, Profile, Reading, Report, Status, REST_SECS};
+use crate::engine::{Action, Chem, Engine, Job, Profile, Reading, Report, Status, REST_SECS, error_text};
 use crate::proto::{device_label, ChargeInfo, Charger, Query, SystemInfo};
 
 const PROFILE_FILE: &str = "profiles.csv";
@@ -88,7 +88,7 @@ fn read(dev: &Charger, t: f64) -> Result<Sample, String> {
         }
         ChargeInfo::Error(code) => {
             s.status = Status::Error(code);
-            s.state = format!("Error 0x{code:04X}");
+            s.state = error_text(code);
         }
         ChargeInfo::Idle(_) => {}
     }

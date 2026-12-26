@@ -6,11 +6,15 @@ A small Windows app that monitors and controls the SkyRC B6 mini charger over US
 
 ![App window](docs/screenshot.png)
 
+## Download
+
+Get `b6mon-rs.exe` from the [latest release](https://github.com/ffatihshn/imaxb6mini/releases/latest). It is a single file for 64-bit Windows, no installer. It is not code-signed, so Windows SmartScreen may warn on first start.
+
 ## Features
 
 - Voltage, current, power, capacity, temperature and time, with live graphs
 - One-click charge, discharge and stop; saved profiles
-- Chemistries: LiPo, Li-ion, LiHV, LiFe, NiMH, NiCd and lead acid (only Li-ion has been tried on hardware)
+- Chemistries: Li-ion, LiPo, LiHV, LiFe, NiMH, NiCd and lead acid (only Li-ion has been tried on hardware)
 - One-click battery internal resistance measurement (holder and wiring resistance can be subtracted)
 - **Cycle + score:** charge, a short rest (10 s, adjustable under Advanced options), discharge; measured capacity and a 1-100 health score
 - Refuses to start when the pack voltage does not fit the selected cell count
@@ -36,7 +40,7 @@ Profiles and CSV logs are written to the folder the app is started from. Renderi
 
 `min(measured / rated capacity, 100%)`, minus a resistance penalty (1 point per 20 mΩ above 150 mΩ, at most 20). No score is given if the rated capacity is not entered. It is a rough indicator, not a lab measurement.
 
-Li-ion mode charges to 4.1 V and discharge stops at 3.0 V, so the measured capacity reads lower than the label.
+Li-ion cells charge to 4.2 V and discharge stops at 3.0 V by default.
 
 ## What has and has not been tested
 
